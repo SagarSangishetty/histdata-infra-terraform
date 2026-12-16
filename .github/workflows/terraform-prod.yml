@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - ".github/workflows/terraform-prod.yml"
+      - ".tflint.hcl"
       - "environments/prod/**"
       - "modules/**"
 
@@ -57,6 +58,52 @@ jobs:
       - name: Validate Terraform
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: terraform validate -no-color
+
+      - name: Set up TFLint
+        uses: terraform-linters/setup-tflint@v6
+
+      - name: Initialize TFLint
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tflint --init --config="$GITHUB_WORKSPACE/.tflint.hcl"
+
+      - name: Lint environment and shared modules
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          tflint \
+            --chdir="$TF_WORKING_DIR" \
+            --config="$GITHUB_WORKSPACE/.tflint.hcl" \
+            --format=compact
+
+          tflint \
+            --chdir=modules \
+            --recursive \
+            --config="$GITHUB_WORKSPACE/.tflint.hcl" \
+            --format=compact
+
+      - name: Scan environment configuration with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: ${{ env.TF_WORKING_DIR }}
+          format: table
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          hide-progress: true
+          skip-dirs: "**/.terraform"
+
+      - name: Scan shared modules with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: modules
+          format: table
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          hide-progress: true
+          skip-dirs: "**/.terraform"
 
   plan-or-apply:
     name: ${{ inputs.operation == 'apply' && 'Apply' || 'Plan' }} prod
